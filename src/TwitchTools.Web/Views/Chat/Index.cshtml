@@ -30,6 +30,15 @@
             visibility: visible;
         }
 
+        .chat-line.chat-event {
+            background: rgba(var(--bs-primary-rgb), .08);
+            border-left: 3px solid var(--bs-primary);
+        }
+
+        .chat-line.chat-event .chat-event-message {
+            font-style: italic;
+        }
+
         .chat-emote {
             height: 1.5em;
             vertical-align: middle;
@@ -40,12 +49,12 @@
 <div class="d-flex flex-column flex-md-row align-items-md-center justify-content-between gap-2 mb-3">
     <div>
         <h1 class="mb-1">Chat</h1>
-        <p class="text-muted mb-0">Live Twitch and YouTube chat. Mod actions apply on the platform the viewer is chatting on.</p>
+        <p class="text-muted mb-0">Live Twitch, YouTube and Altstream chat and channel events. Mod actions apply on the platform the viewer is chatting on; Altstream has no moderation API.</p>
     </div>
     <span id="chat-status" class="badge bg-label-secondary">Connecting…</span>
 </div>
 
-@if (!Model.TwitchConnected || !Model.YouTubeConnected)
+@if (!Model.TwitchConnected || !Model.YouTubeConnected || !Model.AltstreamConnected)
 {
     <div class="alert alert-info">
         @if (!Model.TwitchConnected)
@@ -55,6 +64,10 @@
         @if (!Model.YouTubeConnected)
         {
             <div>YouTube is not connected, so YouTube chat will not appear.</div>
+        }
+        @if (!Model.AltstreamConnected)
+        {
+            <div>Altstream is not connected, so Altstream chat will not appear.</div>
         }
         <a asp-controller="MyTools" asp-action="Index">Manage connections</a>
     </div>
@@ -146,15 +159,83 @@
                 }
             }
 
-            function addLine(msg) {
+            const eventLabels = {
+                follow: 'Follow',
+                subscribe: 'Sub',
+                gift: 'Gift',
+                cheer: 'Cheer',
+                raid: 'Raid',
+                superchat: 'Super Chat',
+                member: 'Member',
+                tip: 'Tip',
+                shop: 'Shop',
+                redemption: 'Reward'
+            };
+
+            const platforms = {
+                twitch: { label: 'TW', className: 'bg-label-primary' },
+                youtube: { label: 'YT', className: 'bg-label-danger' },
+                altstream: { label: 'AS', className: 'bg-label-info' }
+            };
+
+            // Altstream has no delete/timeout/ban API.
+            const moderatedPlatforms = ['twitch', 'youtube'];
+
+            function platformBadge(msg) {
+                const def = platforms[msg.platform] || { label: msg.platform, className: 'bg-label-secondary' };
+                const platform = document.createElement('span');
+                platform.className = 'badge ' + def.className;
+                platform.textContent = def.label;
+                return platform;
+            }
+
+            function appendLine(line) {
                 const nearBottom = log.scrollHeight - log.scrollTop - log.clientHeight < 40;
+                log.appendChild(line);
+
+                while (log.childElementCount > maxLines) {
+                    log.firstElementChild.remove();
+                }
+
+                if (nearBottom) {
+                    log.scrollTop = log.scrollHeight;
+                }
+            }
+
+            function addEvent(evt) {
+                const line = document.createElement('div');
+                line.className = 'chat-line chat-event d-flex gap-2 align-items-start';
+
+                const kind = document.createElement('span');
+                kind.className = 'badge bg-label-warning';
+                kind.textContent = eventLabels[evt.eventType] || 'Event';
+
+                const content = document.createElement('div');
+                content.className = 'flex-grow-1';
+                const name = document.createElement('strong');
+                name.textContent = evt.displayName;
+                content.append(name, document.createTextNode(' ' + evt.summary));
+                if (evt.message) {
+                    const message = document.createElement('div');
+                    message.className = 'chat-event-message';
+                    message.textContent = evt.message;
+                    content.appendChild(message);
+                }
+
+                line.append(platformBadge(evt), kind, content);
+                appendLine(line);
+            }
+
+            function addLine(msg) {
+                if (msg.kind === 'event') {
+                    addEvent(msg);
+                    return;
+                }
 
                 const line = document.createElement('div');
                 line.className = 'chat-line d-flex gap-2 align-items-start';
 
-                const platform = document.createElement('span');
-                platform.className = 'badge ' + (msg.platform === 'youtube' ? 'bg-label-danger' : 'bg-label-primary');
-                platform.textContent = msg.platform === 'youtube' ? 'YT' : 'TW';
+                const platform = platformBadge(msg);
 
                 const content = document.createElement('div');
                 content.className = 'flex-grow-1';
@@ -167,7 +248,7 @@
 
                 const buttons = document.createElement('div');
                 buttons.className = 'chat-actions btn-group btn-group-sm flex-shrink-0';
-                for (const def of actions) {
+                for (const def of moderatedPlatforms.includes(msg.platform) ? actions : []) {
                     const button = document.createElement('button');
                     button.type = 'button';
                     button.className = 'btn btn-outline-secondary';
@@ -178,15 +259,7 @@
                 }
 
                 line.append(platform, content, buttons);
-                log.appendChild(line);
-
-                while (log.childElementCount > maxLines) {
-                    log.firstElementChild.remove();
-                }
-
-                if (nearBottom) {
-                    log.scrollTop = log.scrollHeight;
-                }
+                appendLine(line);
             }
 
             function setStatus(className, text) {

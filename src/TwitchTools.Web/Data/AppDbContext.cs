@@ -63,9 +63,14 @@ public sealed class AppDbContext(
             entity.Property(x => x.YouTubeBotChannelId).HasMaxLength(64);
             entity.Property(x => x.YouTubeBotAccessToken).HasMaxLength(2048).HasConversion(encryptedNullableString);
             entity.Property(x => x.YouTubeBotRefreshToken).HasMaxLength(2048).HasConversion(encryptedNullableString);
+            entity.HasIndex(x => x.AltstreamChannel).IsUnique();
+            entity.Property(x => x.AltstreamChannel).HasMaxLength(64);
+            entity.Property(x => x.AltstreamBotToken).HasMaxLength(1024).HasConversion(encryptedNullableString);
+            entity.Property(x => x.AltstreamStreamKey).HasMaxLength(1024).HasConversion(encryptedNullableString);
             entity.Property(x => x.CrossPostChatEnabled).HasDefaultValue(false);
             entity.Property(x => x.CrossPostToTwitchTemplate).HasMaxLength(500);
             entity.Property(x => x.CrossPostToYouTubeTemplate).HasMaxLength(500);
+            entity.Property(x => x.CrossPostToAltstreamTemplate).HasMaxLength(500);
             entity.Property(x => x.BlueSkyIdentifier).HasMaxLength(256);
             entity.Property(x => x.BlueSkyAppPassword).HasMaxLength(512).HasConversion(encryptedNullableString);
             entity.Property(x => x.BlueSkyPostOnStreamStart).HasDefaultValue(true);

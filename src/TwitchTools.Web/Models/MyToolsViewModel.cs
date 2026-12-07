@@ -7,6 +7,7 @@ public sealed class MyToolsViewModel
     public TwitchConnectionInput Twitch { get; init; } = new();
     public YouTubeConnectionInput YouTube { get; init; } = new();
     public BlueSkyConnectionInput BlueSky { get; init; } = new();
+    public AltstreamConnectionInput Altstream { get; init; } = new();
 }
 
 public sealed class LiveAutomationViewModel
@@ -16,6 +17,9 @@ public sealed class LiveAutomationViewModel
     public BlueSkyLivePostTemplatesInput BlueSkyTemplates { get; init; } = new();
     public bool IsCrossPostConfigured { get; init; }
     public CrossPostSettingsInput CrossPostSettings { get; init; } = new();
+    public bool CrossPostHasTwitchBot { get; init; }
+    public bool CrossPostHasYouTubeBot { get; init; }
+    public bool CrossPostHasAltstreamBot { get; init; }
 }
 
 public sealed class TimedMessagesPageViewModel
@@ -98,6 +102,20 @@ public sealed class CrossPostSettingsInput
     public bool CrossPostChatEnabled { get; set; }
     public string? CrossPostToTwitchTemplate { get; set; }
     public string? CrossPostToYouTubeTemplate { get; set; }
+    public string? CrossPostToAltstreamTemplate { get; set; }
+}
+
+/// <summary>
+/// Altstream settings. Saved secrets are never sent back to the page; blank token or key fields
+/// keep what is saved.
+/// </summary>
+public sealed class AltstreamConnectionInput
+{
+    public string? Channel { get; set; }
+    public string? BotToken { get; set; }
+    public string? StreamKey { get; set; }
+    public bool HasBotToken { get; init; }
+    public bool HasStreamKey { get; init; }
 }
 
 public sealed class BlueSkyConnectionInput

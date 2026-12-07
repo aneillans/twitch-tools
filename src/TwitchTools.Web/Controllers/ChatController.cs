@@ -35,7 +35,8 @@ public sealed class ChatController(
         return View(new ChatPageViewModel
         {
             TwitchConnected = !string.IsNullOrWhiteSpace(streamer.TwitchStreamerAccessToken),
-            YouTubeConnected = !string.IsNullOrWhiteSpace(streamer.YouTubeStreamerAccessToken)
+            YouTubeConnected = !string.IsNullOrWhiteSpace(streamer.YouTubeStreamerAccessToken),
+            AltstreamConnected = !string.IsNullOrWhiteSpace(streamer.AltstreamChannel)
         });
     }
 

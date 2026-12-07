@@ -269,6 +269,18 @@ namespace TwitchTools.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("uuid");
 
+                    b.Property<string>("AltstreamBotToken")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
+                    b.Property<string>("AltstreamChannel")
+                        .HasMaxLength(64)
+                        .HasColumnType("character varying(64)");
+
+                    b.Property<string>("AltstreamStreamKey")
+                        .HasMaxLength(1024)
+                        .HasColumnType("character varying(1024)");
+
                     b.Property<string>("BlueSkyAppPassword")
                         .HasMaxLength(512)
                         .HasColumnType("character varying(512)");
@@ -302,6 +314,10 @@ namespace TwitchTools.Web.Data.Migrations
                         .ValueGeneratedOnAdd()
                         .HasColumnType("boolean")
                         .HasDefaultValue(false);
+
+                    b.Property<string>("CrossPostToAltstreamTemplate")
+                        .HasMaxLength(500)
+                        .HasColumnType("character varying(500)");
 
                     b.Property<string>("CrossPostToTwitchTemplate")
                         .HasMaxLength(500)
@@ -425,6 +441,9 @@ namespace TwitchTools.Web.Data.Migrations
                         .HasColumnType("character varying(2048)");
 
                     b.HasKey("Id");
+
+                    b.HasIndex("AltstreamChannel")
+                        .IsUnique();
 
                     b.HasIndex("CustomOverlayToken")
                         .IsUnique();

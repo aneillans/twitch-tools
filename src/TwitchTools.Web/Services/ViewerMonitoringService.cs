@@ -69,13 +69,22 @@ public sealed class ViewerMonitoringService(
                 });
             }
 
-            logger.LogInformation(
-                "Recorded viewer samples for {Streamer}: {ViewerCount} active chatters.",
-                streamer.DisplayName,
-                chatterIds.Count);
+            // Saved per streamer so one streamer's failure cannot drop another's samples.
+            try
+            {
+                await dbContext.SaveChangesAsync(cancellationToken);
+                logger.LogInformation(
+                    "Recorded viewer samples for {Streamer}: {ViewerCount} active chatters.",
+                    streamer.DisplayName,
+                    chatterIds.Count);
+            }
+            catch (DbUpdateException ex)
+            {
+                dbContext.ChangeTracker.Clear();
+                logger.LogError(ex, "Failed to save viewer samples for {Streamer}.", streamer.DisplayName);
+            }
         }
 
-        await dbContext.SaveChangesAsync(cancellationToken);
         logger.LogDebug("Viewer duration polling cycle complete.");
     }
 
@@ -100,13 +109,27 @@ public sealed class ViewerMonitoringService(
             dbContext.OverlaySnapshots.Add(snapshot);
         }
 
-        if (latestFollower is not null)
+        // Only a newer follow replaces the snapshot: EventSub and Altstream follows also write it, and
+        // the latest Twitch follower must not overwrite a more recent follow from elsewhere.
+        var followedUtc = latestFollower?.FollowedAtUtc?.UtcDateTime;
+        if (latestFollower is not null && (snapshot.LastFollowerUtc is null || followedUtc > snapshot.LastFollowerUtc))
         {
             snapshot.LastFollowerName = latestFollower.UserName ?? latestFollower.UserLogin ?? latestFollower.UserId;
-            snapshot.LastFollowerUtc = latestFollower.FollowedAtUtc?.UtcDateTime ?? DateTime.UtcNow;
+            snapshot.LastFollowerUtc = followedUtc ?? DateTime.UtcNow;
         }
 
         snapshot.UpdatedUtc = DateTime.UtcNow;
+
+        // Saved on its own: the follower overlay must not depend on viewer samples saving.
+        try
+        {
+            await dbContext.SaveChangesAsync(cancellationToken);
+        }
+        catch (DbUpdateException ex)
+        {
+            dbContext.ChangeTracker.Clear();
+            logger.LogError(ex, "Failed to save overlay snapshot for {Streamer}.", streamer.DisplayName);
+        }
     }
 
     private async Task<TwitchAuthContext?> ResolveViewerAuthAsync(Streamer streamer, TwitchOptions options, CancellationToken cancellationToken)

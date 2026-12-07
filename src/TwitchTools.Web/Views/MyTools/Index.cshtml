@@ -163,6 +163,46 @@
 </div>
 
 <div class="card mb-4">
+    <div class="card-header">Altstream Connection</div>
+    <div class="card-body">
+        <div class="alert alert-secondary">
+            Altstream chat and events (tips, supporters, raids, redemptions) appear in Chat with just your channel name.
+            Generate a bot token on Altstream to let cross-posting send messages there.
+            Follows are only available from Altstream's activity feed, which needs your stream key.
+        </div>
+        <form asp-controller="MyTools" asp-action="SaveAltstream" method="post">
+            <div class="row g-3">
+                <div class="col-md-4">
+                    <label class="form-label" asp-for="Altstream.Channel">Channel name</label>
+                    <input class="form-control" asp-for="Altstream.Channel" placeholder="yourchannel" spellcheck="false" autocomplete="off" required />
+                    <div class="form-text">The part after <code>altstream.online/</code>.</div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" asp-for="Altstream.BotToken">Bot token (optional)</label>
+                    <input class="form-control" name="Altstream.BotToken" id="Altstream_BotToken" type="password" autocomplete="new-password" spellcheck="false" placeholder="@(Model.Altstream.HasBotToken ? "Saved. Leave blank to keep it" : "as_bot_...")" />
+                    <div class="form-text">Needed for cross-posting to Altstream. Checked against your channel when saved.</div>
+                </div>
+                <div class="col-md-4">
+                    <label class="form-label" asp-for="Altstream.StreamKey">Stream key (optional, for follows)</label>
+                    <input class="form-control" name="Altstream.StreamKey" id="Altstream_StreamKey" type="password" autocomplete="new-password" spellcheck="false" placeholder="@(Model.Altstream.HasStreamKey ? "Saved. Leave blank to keep it" : "aso_...")" />
+                    <div class="form-text text-warning">Anyone with your stream key can stream to your channel. It is stored encrypted and only sent to Altstream; regenerate it on Altstream if it ever leaks.</div>
+                </div>
+            </div>
+            <div class="mt-3 d-flex gap-2">
+                <button class="btn btn-primary" type="submit">Save Altstream settings</button>
+            </div>
+        </form>
+        @if (!string.IsNullOrWhiteSpace(Model.Altstream.Channel))
+        {
+            <form asp-controller="MyTools" asp-action="DisconnectAltstream" method="post" class="mt-3">
+                @Html.AntiForgeryToken()
+                <button class="btn btn-outline-danger" type="submit">Disconnect Altstream</button>
+            </form>
+        }
+    </div>
+</div>
+
+<div class="card mb-4">
     <div class="card-header">BlueSky Connection</div>
     <div class="card-body">
         <div class="alert alert-secondary">

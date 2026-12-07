@@ -34,10 +34,16 @@ public sealed class TwitchEventSubService(
     private const string ChannelChatMessageType = "channel.chat.message";
     private const string StreamOnlineType = "stream.online";
     private const string StreamOfflineType = "stream.offline";
+    private const string ChannelFollowType = "channel.follow";
+    private const string ChannelSubscriptionGiftType = "channel.subscription.gift";
+    private const string ChannelCheerType = "channel.cheer";
+    private const string ChannelRaidType = "channel.raid";
 
     private static readonly string[] ChannelSubscriptionRequiredScopes = ["channel:read:subscriptions"];
     private static readonly string[] ChatUserRequiredScopes = ["user:read:chat", "user:bot"];
     private static readonly string[] ChatBroadcasterRequiredScopes = ["channel:bot"];
+    private static readonly string[] FollowRequiredScopes = ["moderator:read:followers"];
+    private static readonly string[] CheerRequiredScopes = ["bits:read"];
 
     private static readonly JsonSerializerOptions JsonOptions = new()
     {
@@ -155,14 +161,26 @@ public sealed class TwitchEventSubService(
             return new EventSubWebhookResult(StatusCode: StatusCodes.Status204NoContent);
         }
 
-        if (!string.Equals(subscriptionType, "channel.subscribe", StringComparison.OrdinalIgnoreCase)
-            && !string.Equals(subscriptionType, "channel.subscription.message", StringComparison.OrdinalIgnoreCase))
+        var eventElement = notificationDocument.RootElement.GetProperty("event");
+        switch (subscriptionType)
         {
-            logger.LogDebug("Ignoring EventSub notification type {SubscriptionType}.", subscriptionType);
-            return new EventSubWebhookResult(StatusCode: StatusCodes.Status204NoContent);
+            case ChannelSubscribeType:
+            case ChannelSubscriptionMessageType:
+                await RecordSubscriberAsync(eventElement, subscriptionType, cancellationToken);
+                break;
+            case ChannelFollowType:
+                await RecordFollowerAsync(eventElement, cancellationToken);
+                break;
+            case ChannelSubscriptionGiftType:
+            case ChannelCheerType:
+            case ChannelRaidType:
+                await PublishChannelEventAsync(eventElement, subscriptionType, cancellationToken);
+                break;
+            default:
+                logger.LogDebug("Ignoring EventSub notification type {SubscriptionType}.", subscriptionType);
+                break;
         }
 
-        await RecordSubscriberAsync(notificationDocument.RootElement.GetProperty("event"), cancellationToken);
         return new EventSubWebhookResult(StatusCode: StatusCodes.Status204NoContent);
     }
 
@@ -335,6 +353,33 @@ public sealed class TwitchEventSubService(
             alreadyExistsCount += chatResult.AlreadyExistsCount;
             failedCount += chatResult.FailedCount;
 
+            // Channel events for the portal chat window and the follower overlay. channel.follow v2
+            // needs a moderator; the broadcaster counts as their own moderator. channel.raid is keyed
+            // on the raided channel, not broadcaster_user_id.
+            (string EventSubType, string Version, Dictionary<string, string>? Condition)[] channelEvents =
+            [
+                (ChannelFollowType, "2", new(StringComparer.Ordinal) { ["broadcaster_user_id"] = streamer.TwitchUserId, ["moderator_user_id"] = streamer.TwitchUserId }),
+                (ChannelSubscriptionGiftType, "1", null),
+                (ChannelCheerType, "1", null),
+                (ChannelRaidType, "1", new(StringComparer.Ordinal) { ["to_broadcaster_user_id"] = streamer.TwitchUserId })
+            ];
+
+            foreach (var (eventSubType, version, condition) in channelEvents)
+            {
+                var eventResult = await EnsureSubscriptionTypeAsync(
+                    streamer,
+                    auth,
+                    options,
+                    eventSubType,
+                    authorizationLookup,
+                    cancellationToken,
+                    version: version,
+                    conditionOverride: condition);
+                ensuredCount += eventResult.EnsuredCount;
+                alreadyExistsCount += eventResult.AlreadyExistsCount;
+                failedCount += eventResult.FailedCount;
+            }
+
             await TryPrefillSubscriberSnapshotAsync(streamer, options, cancellationToken);
         }
 
@@ -355,7 +400,9 @@ public sealed class TwitchEventSubService(
         string eventSubType,
         TwitchAuthorizationLookupResult authorizationLookup,
         CancellationToken cancellationToken,
-        (string Key, string Value)? extraCondition = null)
+        (string Key, string Value)? extraCondition = null,
+        string version = "1",
+        Dictionary<string, string>? conditionOverride = null)
     {
         if (authorizationLookup.IsSuccess)
         {
@@ -372,7 +419,7 @@ public sealed class TwitchEventSubService(
             }
         }
 
-        var condition = new Dictionary<string, string>(StringComparer.Ordinal)
+        var condition = conditionOverride ?? new Dictionary<string, string>(StringComparer.Ordinal)
         {
             ["broadcaster_user_id"] = streamer.TwitchUserId
         };
@@ -386,7 +433,7 @@ public sealed class TwitchEventSubService(
             appAuth,
             new TwitchEventSubSubscriptionRequest(
                 eventSubType,
-                "1",
+                version,
                 condition,
                 new TwitchEventSubTransport(
                     "webhook",
@@ -496,12 +543,30 @@ public sealed class TwitchEventSubService(
         (string Key, string Value)? extraCondition,
         IReadOnlyDictionary<string, TwitchUserAuthorization> authorizations)
     {
-        if (eventSubType is StreamOnlineType or StreamOfflineType)
+        if (eventSubType is StreamOnlineType or StreamOfflineType or ChannelRaidType)
         {
             return null;
         }
 
-        if (eventSubType is ChannelSubscribeType or ChannelSubscriptionMessageType)
+        if (eventSubType is ChannelFollowType)
+        {
+            return BuildScopeWarning(
+                streamer.TwitchUserId,
+                $"{eventSubType} requires broadcaster grants",
+                FollowRequiredScopes,
+                authorizations);
+        }
+
+        if (eventSubType is ChannelCheerType)
+        {
+            return BuildScopeWarning(
+                streamer.TwitchUserId,
+                $"{eventSubType} requires broadcaster grants",
+                CheerRequiredScopes,
+                authorizations);
+        }
+
+        if (eventSubType is ChannelSubscribeType or ChannelSubscriptionMessageType or ChannelSubscriptionGiftType)
         {
             return BuildScopeWarning(
                 streamer.TwitchUserId,
@@ -785,7 +850,7 @@ public sealed class TwitchEventSubService(
                 messageId);
         }
 
-        await crossPostChatService.CrossPostFromTwitchAsync(streamer, chatterName, messageText, cancellationToken);
+        await crossPostChatService.CrossPostAsync(streamer, ChatPlatforms.Twitch, chatterName, messageText, cancellationToken);
     }
 
     private async Task HandleStreamStatusAsync(JsonElement eventElement, bool isLive, CancellationToken cancellationToken)
@@ -893,7 +958,7 @@ public sealed class TwitchEventSubService(
             streamer.TwitchBotUserId ?? options.DefaultBotUserId);
     }
 
-    private async Task RecordSubscriberAsync(JsonElement eventElement, CancellationToken cancellationToken)
+    private async Task RecordSubscriberAsync(JsonElement eventElement, string subscriptionType, CancellationToken cancellationToken)
     {
         var streamerId = eventElement.GetProperty("broadcaster_user_id").GetString();
         var userId = eventElement.GetProperty("user_id").GetString();
@@ -955,7 +1020,154 @@ public sealed class TwitchEventSubService(
             isGift);
 
         await dbContext.SaveChangesAsync(cancellationToken);
+
+        var tier = FormatTier(GetString(eventElement, "tier"));
+        string summary;
+        string? message = null;
+        if (subscriptionType == ChannelSubscriptionMessageType)
+        {
+            var months = GetInt(eventElement, "cumulative_months");
+            summary = months is > 0 ? $"resubscribed ({tier}, {months} months)" : $"resubscribed ({tier})";
+            if (eventElement.TryGetProperty("message", out var messageElement) && messageElement.ValueKind == JsonValueKind.Object)
+            {
+                message = GetString(messageElement, "text");
+            }
+        }
+        else if (isGift)
+        {
+            // channel.subscription.gift already shows one line for the whole gift.
+            return;
+        }
+        else
+        {
+            summary = $"subscribed ({tier})";
+        }
+
+        await PublishStreamerChatEventAsync(streamer.Id, "subscribe", snapshot.LastSubscriberName ?? userId, summary, message, cancellationToken);
     }
+
+    private async Task RecordFollowerAsync(JsonElement eventElement, CancellationToken cancellationToken)
+    {
+        var broadcasterId = GetString(eventElement, "broadcaster_user_id");
+        var userId = GetString(eventElement, "user_id");
+        if (string.IsNullOrWhiteSpace(broadcasterId) || string.IsNullOrWhiteSpace(userId))
+        {
+            logger.LogWarning("EventSub channel.follow payload was missing broadcaster or user identifiers.");
+            return;
+        }
+
+        var streamer = await dbContext.Streamers
+            .Include(x => x.OverlaySnapshot)
+            .FirstOrDefaultAsync(x => x.TwitchUserId == broadcasterId, cancellationToken);
+        if (streamer is null)
+        {
+            logger.LogWarning("Received channel.follow notification for unknown streamer {StreamerId}.", broadcasterId);
+            return;
+        }
+
+        var displayName = GetString(eventElement, "user_name") ?? GetString(eventElement, "user_login") ?? userId;
+        var followedUtc = eventElement.TryGetProperty("followed_at", out var followedAtElement)
+            && followedAtElement.ValueKind == JsonValueKind.String
+            && followedAtElement.TryGetDateTimeOffset(out var followedAt)
+                ? followedAt.UtcDateTime
+                : DateTime.UtcNow;
+
+        var snapshot = streamer.OverlaySnapshot;
+        if (snapshot is null)
+        {
+            snapshot = new OverlaySnapshot { StreamerId = streamer.Id };
+            dbContext.OverlaySnapshots.Add(snapshot);
+            streamer.OverlaySnapshot = snapshot;
+        }
+
+        snapshot.LastFollowerName = displayName;
+        snapshot.LastFollowerUtc = followedUtc;
+        snapshot.UpdatedUtc = DateTime.UtcNow;
+        await dbContext.SaveChangesAsync(cancellationToken);
+
+        logger.LogInformation("Recorded follower event for {Streamer}. User={UserName} ({UserId})", streamer.DisplayName, displayName, userId);
+
+        await PublishStreamerChatEventAsync(streamer.Id, "follow", displayName, "followed", null, cancellationToken);
+    }
+
+    private async Task PublishChannelEventAsync(JsonElement eventElement, string subscriptionType, CancellationToken cancellationToken)
+    {
+        var broadcasterId = subscriptionType == ChannelRaidType
+            ? GetString(eventElement, "to_broadcaster_user_id")
+            : GetString(eventElement, "broadcaster_user_id");
+        if (string.IsNullOrWhiteSpace(broadcasterId))
+        {
+            return;
+        }
+
+        var streamer = await dbContext.Streamers
+            .AsNoTracking()
+            .FirstOrDefaultAsync(x => x.TwitchUserId == broadcasterId, cancellationToken);
+        if (streamer is null)
+        {
+            logger.LogWarning("Received {EventType} notification for unknown streamer {StreamerId}.", subscriptionType, broadcasterId);
+            return;
+        }
+
+        var isAnonymous = eventElement.TryGetProperty("is_anonymous", out var anonymousElement) && anonymousElement.ValueKind == JsonValueKind.True;
+        string eventType;
+        string displayName;
+        string summary;
+        string? message = null;
+        switch (subscriptionType)
+        {
+            case ChannelRaidType:
+                eventType = "raid";
+                displayName = GetString(eventElement, "from_broadcaster_user_name") ?? GetString(eventElement, "from_broadcaster_user_login") ?? "Someone";
+                var viewers = GetInt(eventElement, "viewers") ?? 0;
+                summary = $"raided with {viewers} viewer{(viewers == 1 ? string.Empty : "s")}";
+                break;
+            case ChannelCheerType:
+                eventType = "cheer";
+                displayName = isAnonymous ? "Anonymous" : GetString(eventElement, "user_name") ?? GetString(eventElement, "user_login") ?? "Someone";
+                var bits = GetInt(eventElement, "bits") ?? 0;
+                summary = $"cheered {bits} bit{(bits == 1 ? string.Empty : "s")}";
+                message = GetString(eventElement, "message");
+                break;
+            default:
+                eventType = "gift";
+                displayName = isAnonymous ? "Anonymous" : GetString(eventElement, "user_name") ?? GetString(eventElement, "user_login") ?? "Someone";
+                var total = GetInt(eventElement, "total") ?? 1;
+                summary = $"gifted {total} sub{(total == 1 ? string.Empty : "s")} ({FormatTier(GetString(eventElement, "tier"))})";
+                break;
+        }
+
+        logger.LogInformation("Received {EventType} for {Streamer}. User={UserName}", subscriptionType, streamer.DisplayName, displayName);
+        await PublishStreamerChatEventAsync(streamer.Id, eventType, displayName, summary, message, cancellationToken);
+    }
+
+    private Task PublishStreamerChatEventAsync(
+        Guid streamerId,
+        string eventType,
+        string displayName,
+        string summary,
+        string? message,
+        CancellationToken cancellationToken) =>
+        streamerChatBroker.PublishAsync(
+            StreamerChatFeed.Key(streamerId),
+            JsonSerializer.Serialize(
+                new StreamerChatEvent("twitch", eventType, displayName, summary, string.IsNullOrWhiteSpace(message) ? null : message, DateTimeOffset.UtcNow),
+                JsonSerializerOptions.Web),
+            cancellationToken);
+
+    private static string? GetString(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.String ? value.GetString() : null;
+
+    private static int? GetInt(JsonElement element, string name) =>
+        element.TryGetProperty(name, out var value) && value.ValueKind == JsonValueKind.Number && value.TryGetInt32(out var number) ? number : null;
+
+    private static string FormatTier(string? tier) => tier switch
+    {
+        "1000" => "Tier 1",
+        "2000" => "Tier 2",
+        "3000" => "Tier 3",
+        _ => "Tier 1"
+    };
 
     public async Task<EventSubDiagnosticsResult> GetDiagnosticsAsync(CancellationToken cancellationToken)
     {

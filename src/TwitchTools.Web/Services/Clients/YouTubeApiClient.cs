@@ -159,14 +159,21 @@ public sealed class YouTubeApiClient(
             YouTubeJsonOptions,
             cancellationToken: cancellationToken);
 
+        // Text messages need a body; paid and membership events are kept even without one (a super
+        // sticker or a gift has no text). Other types (deletions, bans, tombstones) are dropped.
         var messages = (payload?.Items ?? [])
-            .Where(x => !string.IsNullOrWhiteSpace(x.Id) && !string.IsNullOrWhiteSpace(x.Snippet?.DisplayMessage))
+            .Where(x => !string.IsNullOrWhiteSpace(x.Id) && x.Snippet is not null)
+            .Select(x => (Item: x, Type: x.Snippet!.Type ?? YouTubeChatMessageTypes.Text))
+            .Where(x => YouTubeChatMessageTypes.IsEvent(x.Type)
+                || (x.Type == YouTubeChatMessageTypes.Text && !string.IsNullOrWhiteSpace(x.Item.Snippet!.DisplayMessage)))
             .Select(x => new YouTubeChatMessage(
-                x.Id!,
-                x.AuthorDetails?.ChannelId,
-                x.AuthorDetails?.DisplayName,
-                x.Snippet!.DisplayMessage!,
-                x.Snippet.PublishedAt))
+                x.Item.Id!,
+                x.Item.AuthorDetails?.ChannelId,
+                x.Item.AuthorDetails?.DisplayName,
+                x.Item.Snippet!.DisplayMessage ?? string.Empty,
+                x.Item.Snippet.PublishedAt,
+                x.Type,
+                YouTubeChatMessageTypes.IsEvent(x.Type) ? ToEventDetails(x.Item.Snippet) : null))
             .ToArray();
 
         return new YouTubeChatMessagesResult(true, messages, payload?.NextPageToken, payload?.PollingIntervalMillis, null);
@@ -361,13 +368,68 @@ public sealed class YouTubeApiClient(
         public YouTubeLiveChatAuthorDetails? AuthorDetails { get; init; }
     }
 
+    private static YouTubeChatEventDetails ToEventDetails(YouTubeLiveChatMessageSnippet snippet) => new(
+        snippet.SuperChatDetails?.AmountDisplayString ?? snippet.SuperStickerDetails?.AmountDisplayString,
+        snippet.SuperChatDetails?.UserComment ?? snippet.MemberMilestoneChatDetails?.UserComment,
+        snippet.NewSponsorDetails?.MemberLevelName ?? snippet.MemberMilestoneChatDetails?.MemberLevelName ?? snippet.MembershipGiftingDetails?.GiftMembershipsLevelName,
+        snippet.MemberMilestoneChatDetails?.MemberMonth,
+        snippet.MembershipGiftingDetails?.GiftMembershipsCount);
+
     private sealed class YouTubeLiveChatMessageSnippet
     {
+        [JsonPropertyName("type")]
+        public string? Type { get; init; }
+
         [JsonPropertyName("displayMessage")]
         public string? DisplayMessage { get; init; }
 
         [JsonPropertyName("publishedAt")]
         public DateTimeOffset? PublishedAt { get; init; }
+
+        [JsonPropertyName("superChatDetails")]
+        public YouTubeSuperChatDetails? SuperChatDetails { get; init; }
+
+        [JsonPropertyName("superStickerDetails")]
+        public YouTubeSuperChatDetails? SuperStickerDetails { get; init; }
+
+        [JsonPropertyName("newSponsorDetails")]
+        public YouTubeMembershipDetails? NewSponsorDetails { get; init; }
+
+        [JsonPropertyName("memberMilestoneChatDetails")]
+        public YouTubeMembershipDetails? MemberMilestoneChatDetails { get; init; }
+
+        [JsonPropertyName("membershipGiftingDetails")]
+        public YouTubeMembershipGiftingDetails? MembershipGiftingDetails { get; init; }
+    }
+
+    private sealed class YouTubeSuperChatDetails
+    {
+        [JsonPropertyName("amountDisplayString")]
+        public string? AmountDisplayString { get; init; }
+
+        [JsonPropertyName("userComment")]
+        public string? UserComment { get; init; }
+    }
+
+    private sealed class YouTubeMembershipDetails
+    {
+        [JsonPropertyName("memberLevelName")]
+        public string? MemberLevelName { get; init; }
+
+        [JsonPropertyName("memberMonth")]
+        public int? MemberMonth { get; init; }
+
+        [JsonPropertyName("userComment")]
+        public string? UserComment { get; init; }
+    }
+
+    private sealed class YouTubeMembershipGiftingDetails
+    {
+        [JsonPropertyName("giftMembershipsCount")]
+        public int? GiftMembershipsCount { get; init; }
+
+        [JsonPropertyName("giftMembershipsLevelName")]
+        public string? GiftMembershipsLevelName { get; init; }
     }
 
     private sealed class YouTubeLiveChatAuthorDetails

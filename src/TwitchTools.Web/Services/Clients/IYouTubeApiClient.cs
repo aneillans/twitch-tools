@@ -64,7 +64,31 @@ public sealed record YouTubeChatMessage(
     string? AuthorChannelId,
     string? AuthorDisplayName,
     string MessageText,
-    DateTimeOffset? PublishedAtUtc);
+    DateTimeOffset? PublishedAtUtc,
+    string Type = YouTubeChatMessageTypes.Text,
+    YouTubeChatEventDetails? EventDetails = null);
+
+/// <summary>liveChatMessage snippet.type values this app handles.</summary>
+public static class YouTubeChatMessageTypes
+{
+    public const string Text = "textMessageEvent";
+    public const string SuperChat = "superChatEvent";
+    public const string SuperSticker = "superStickerEvent";
+    public const string NewSponsor = "newSponsorEvent";
+    public const string MemberMilestone = "memberMilestoneChatEvent";
+    public const string MembershipGifting = "membershipGiftingEvent";
+
+    public static bool IsEvent(string type) =>
+        type is SuperChat or SuperSticker or NewSponsor or MemberMilestone or MembershipGifting;
+}
+
+/// <summary>Details from the snippet's *Details object for paid and membership events.</summary>
+public sealed record YouTubeChatEventDetails(
+    string? AmountDisplay,
+    string? UserComment,
+    string? MemberLevelName,
+    int? MemberMonths,
+    int? GiftCount);
 
 public sealed record YouTubeChatMessagesResult(
     bool IsSuccess,

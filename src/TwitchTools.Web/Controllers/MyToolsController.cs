@@ -25,6 +25,7 @@ public sealed class MyToolsController(
     IHttpClientFactory httpClientFactory,
     IDiscordScheduleSyncService discordSyncService,
     IBlueSkyApiClient blueSkyApiClient,
+    IAltstreamApiClient altstreamApiClient,
     ILogger<MyToolsController> logger) : Controller
 {
     private static readonly string[] ChannelSubscriptionRequiredScopes = ["channel:read:subscriptions"];
@@ -91,6 +92,12 @@ public sealed class MyToolsController(
             {
                 BlueSkyIdentifier = streamer.BlueSkyIdentifier,
                 BlueSkyAppPassword = streamer.BlueSkyAppPassword
+            },
+            Altstream = new AltstreamConnectionInput
+            {
+                Channel = streamer.AltstreamChannel,
+                HasBotToken = !string.IsNullOrWhiteSpace(streamer.AltstreamBotToken),
+                HasStreamKey = !string.IsNullOrWhiteSpace(streamer.AltstreamStreamKey)
             }
         };
 
@@ -128,10 +135,7 @@ public sealed class MyToolsController(
                 })
                 .ToListAsync(cancellationToken);
 
-            var isCrossPostConfigured = !string.IsNullOrWhiteSpace(streamer.TwitchBotUserId)
-                && !string.IsNullOrWhiteSpace(streamer.TwitchBotAccessToken)
-                && !string.IsNullOrWhiteSpace(streamer.YouTubeBotChannelId)
-                && !string.IsNullOrWhiteSpace(streamer.YouTubeBotAccessToken);
+            var isCrossPostConfigured = CrossPostChatService.IsConfigured(streamer);
 
             model = new LiveAutomationViewModel
             {
@@ -158,8 +162,14 @@ public sealed class MyToolsController(
                         : streamer.CrossPostToTwitchTemplate,
                     CrossPostToYouTubeTemplate = string.IsNullOrWhiteSpace(streamer.CrossPostToYouTubeTemplate)
                         ? CrossPostChatService.DefaultCrossPostTemplate
-                        : streamer.CrossPostToYouTubeTemplate
-                }
+                        : streamer.CrossPostToYouTubeTemplate,
+                    CrossPostToAltstreamTemplate = string.IsNullOrWhiteSpace(streamer.CrossPostToAltstreamTemplate)
+                        ? CrossPostChatService.DefaultCrossPostTemplate
+                        : streamer.CrossPostToAltstreamTemplate
+                },
+                CrossPostHasTwitchBot = CrossPostChatService.HasTwitchBot(streamer),
+                CrossPostHasYouTubeBot = CrossPostChatService.HasYouTubeBot(streamer),
+                CrossPostHasAltstreamBot = CrossPostChatService.HasAltstreamBot(streamer)
             };
         }
 
@@ -516,20 +526,16 @@ public sealed class MyToolsController(
             return RedirectToAction(nameof(LiveAutomation));
         }
 
-        var isCrossPostConfigured = !string.IsNullOrWhiteSpace(streamer.TwitchBotUserId)
-            && !string.IsNullOrWhiteSpace(streamer.TwitchBotAccessToken)
-            && !string.IsNullOrWhiteSpace(streamer.YouTubeBotChannelId)
-            && !string.IsNullOrWhiteSpace(streamer.YouTubeBotAccessToken);
-
-        if (!isCrossPostConfigured)
+        if (!CrossPostChatService.IsConfigured(streamer))
         {
-            TempData["StatusMessage"] = "Connect both a Twitch bot account and a YouTube bot account before enabling chat cross-posting.";
+            TempData["StatusMessage"] = "Connect a bot on at least two platforms (Twitch, YouTube, Altstream) before enabling chat cross-posting.";
             return RedirectToAction(nameof(LiveAutomation));
         }
 
         streamer.CrossPostChatEnabled = input.CrossPostChatEnabled;
         streamer.CrossPostToTwitchTemplate = TrimToNull(input.CrossPostToTwitchTemplate);
         streamer.CrossPostToYouTubeTemplate = TrimToNull(input.CrossPostToYouTubeTemplate);
+        streamer.CrossPostToAltstreamTemplate = TrimToNull(input.CrossPostToAltstreamTemplate);
 
         await dbContext.SaveChangesAsync(cancellationToken);
         TempData["StatusMessage"] = "Cross-posting settings saved.";
@@ -559,6 +565,132 @@ public sealed class MyToolsController(
         await dbContext.SaveChangesAsync(cancellationToken);
         TempData["StatusMessage"] = "Twitch settings saved.";
         return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost("/my-tools/altstream")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> SaveAltstream([Bind(Prefix = nameof(MyToolsViewModel.Altstream))] AltstreamConnectionInput input, CancellationToken cancellationToken)
+    {
+        ArgumentNullException.ThrowIfNull(input);
+
+        var ownerSubject = GetOwnerSubject();
+        if (ownerSubject is null)
+        {
+            return Challenge();
+        }
+
+        var channel = NormalizeAltstreamChannel(input.Channel);
+        if (channel is null)
+        {
+            TempData["StatusMessage"] = "Enter your Altstream channel name, for example the part after altstream.online/ in your channel URL.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var streamer = await GetOrCreateOwnedStreamerAsync(ownerSubject, cancellationToken);
+
+        var channelTaken = await dbContext.Streamers.AnyAsync(x => x.Id != streamer.Id && x.AltstreamChannel == channel, cancellationToken);
+        if (channelTaken)
+        {
+            TempData["StatusMessage"] = $"The Altstream channel {channel} is already connected to another profile.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        // Saved credentials belong to the old channel; a channel change needs them entered again.
+        var channelChanged = !string.Equals(streamer.AltstreamChannel, channel, StringComparison.Ordinal);
+        var botToken = TrimToNull(input.BotToken) ?? (channelChanged ? null : streamer.AltstreamBotToken);
+        var streamKey = TrimToNull(input.StreamKey) ?? (channelChanged ? null : streamer.AltstreamStreamKey);
+
+        try
+        {
+            if (!string.IsNullOrWhiteSpace(input.BotToken))
+            {
+                var tokenInfo = await altstreamApiClient.LookupBotTokenAsync(botToken!, cancellationToken);
+                if (tokenInfo is null || !string.Equals(tokenInfo.Channel, channel, StringComparison.OrdinalIgnoreCase))
+                {
+                    TempData["StatusMessage"] = tokenInfo is null
+                        ? "Altstream did not recognise that bot token. Nothing was saved."
+                        : $"That bot token belongs to the Altstream channel {tokenInfo.Channel}, not {channel}. Nothing was saved.";
+                    return RedirectToAction(nameof(Index));
+                }
+            }
+
+            if (!string.IsNullOrWhiteSpace(input.StreamKey))
+            {
+                var activity = await altstreamApiClient.GetActivityAsync(channel, streamKey!, cancellationToken);
+                if (!activity.IsSuccess)
+                {
+                    TempData["StatusMessage"] = $"Altstream rejected that stream key for {channel}. Nothing was saved. {activity.ErrorMessage}";
+                    return RedirectToAction(nameof(Index));
+                }
+            }
+        }
+        catch (Exception ex) when (ex is HttpRequestException or TaskCanceledException or JsonException)
+        {
+            logger.LogWarning(ex, "Altstream credential check failed for streamer {StreamerId}.", streamer.Id);
+            TempData["StatusMessage"] = "Could not reach Altstream to check those details. Nothing was saved; try again shortly.";
+            return RedirectToAction(nameof(Index));
+        }
+
+        var clearedOldCredentials = channelChanged
+            && ((streamer.AltstreamBotToken is not null && string.IsNullOrWhiteSpace(input.BotToken))
+                || (streamer.AltstreamStreamKey is not null && string.IsNullOrWhiteSpace(input.StreamKey)));
+
+        streamer.AltstreamChannel = channel;
+        streamer.AltstreamBotToken = botToken;
+        streamer.AltstreamStreamKey = streamKey;
+        if (!CrossPostChatService.IsConfigured(streamer))
+        {
+            streamer.CrossPostChatEnabled = false;
+        }
+
+        await dbContext.SaveChangesAsync(cancellationToken);
+        TempData["StatusMessage"] = clearedOldCredentials
+            ? "Altstream channel saved. The bot token or stream key saved for the previous channel was removed; enter it again if needed."
+            : "Altstream settings saved. Chat connects within a minute.";
+        return RedirectToAction(nameof(Index));
+    }
+
+    [HttpPost("/my-tools/altstream/disconnect")]
+    [ValidateAntiForgeryToken]
+    public async Task<IActionResult> DisconnectAltstream(CancellationToken cancellationToken)
+    {
+        var streamer = await GetOwnedStreamerAsync(cancellationToken);
+        if (streamer is not null)
+        {
+            streamer.AltstreamChannel = null;
+            streamer.AltstreamBotToken = null;
+            streamer.AltstreamStreamKey = null;
+            if (!CrossPostChatService.IsConfigured(streamer))
+            {
+                streamer.CrossPostChatEnabled = false;
+            }
+
+            await dbContext.SaveChangesAsync(cancellationToken);
+            TempData["StatusMessage"] = "Altstream disconnected and its saved bot token and stream key deleted.";
+        }
+
+        return RedirectToAction(nameof(Index));
+    }
+
+    /// <summary>Accepts a channel name, @name or a channel URL; Altstream usernames are lowercase.</summary>
+    private static string? NormalizeAltstreamChannel(string? value)
+    {
+        var channel = value?.Trim();
+        if (string.IsNullOrWhiteSpace(channel))
+        {
+            return null;
+        }
+
+        if (Uri.TryCreate(channel, UriKind.Absolute, out var uri) && uri.Host.EndsWith("altstream.online", StringComparison.OrdinalIgnoreCase))
+        {
+            channel = uri.AbsolutePath.Trim('/').Split('/')[0];
+        }
+
+        channel = channel.TrimStart('@');
+#pragma warning disable CA1308 // Altstream usernames are lowercase.
+        channel = channel.ToLowerInvariant();
+#pragma warning restore CA1308
+        return channel.Length is > 0 and <= 64 && channel.All(c => char.IsAsciiLetterOrDigit(c) || c is '_' or '-') ? channel : null;
     }
 
     [HttpPost("/my-tools/bluesky/test")]
