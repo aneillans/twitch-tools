@@ -201,6 +201,20 @@ public sealed class YouTubeLiveBackgroundService(
 
         var displayName = string.IsNullOrWhiteSpace(message.AuthorDisplayName) ? "YouTube viewer" : message.AuthorDisplayName;
 
+        if (message.Type != YouTubeChatMessageTypes.Text)
+        {
+            // Paid and membership events go to the portal chat window only; they are not chat lines
+            // for the overlay or cross-posting.
+            var (eventType, summary, comment) = DescribeEvent(message);
+            await streamerChatBroker.PublishAsync(
+                StreamerChatFeed.Key(streamer.Id),
+                JsonSerializer.Serialize(
+                    new StreamerChatEvent("youtube", eventType, displayName, summary, comment, message.PublishedAtUtc ?? DateTimeOffset.UtcNow),
+                    JsonSerializerOptions.Web),
+                cancellationToken);
+            return;
+        }
+
         await streamerChatBroker.PublishAsync(
             StreamerChatFeed.Key(streamer.Id),
             JsonSerializer.Serialize(
@@ -247,6 +261,22 @@ public sealed class YouTubeLiveBackgroundService(
             await overlayEventBroker.PublishAsync(streamer.CustomOverlayToken, JsonSerializer.Serialize(payload), cancellationToken);
         }
 
-        await crossPostChatService.CrossPostFromYouTubeAsync(streamer, displayName, message.MessageText, cancellationToken);
+        await crossPostChatService.CrossPostAsync(streamer, ChatPlatforms.YouTube, displayName, message.MessageText, cancellationToken);
+    }
+
+    private static (string EventType, string Summary, string? Comment) DescribeEvent(YouTubeChatMessage message)
+    {
+        var details = message.EventDetails;
+        var comment = string.IsNullOrWhiteSpace(details?.UserComment) ? null : details!.UserComment;
+        var level = string.IsNullOrWhiteSpace(details?.MemberLevelName) ? null : details!.MemberLevelName;
+        return message.Type switch
+        {
+            YouTubeChatMessageTypes.SuperChat => ("superchat", $"sent a Super Chat ({details?.AmountDisplay ?? "?"})", comment),
+            YouTubeChatMessageTypes.SuperSticker => ("superchat", $"sent a Super Sticker ({details?.AmountDisplay ?? "?"})", null),
+            YouTubeChatMessageTypes.NewSponsor => ("member", level is null ? "became a member" : $"became a member ({level})", null),
+            YouTubeChatMessageTypes.MemberMilestone => ("member", details?.MemberMonths is > 0 ? $"has been a member for {details.MemberMonths} months" : "hit a membership milestone", comment),
+            YouTubeChatMessageTypes.MembershipGifting => ("gift", $"gifted {details?.GiftCount ?? 1} membership{(details?.GiftCount is > 1 ? "s" : string.Empty)}", null),
+            _ => ("event", string.IsNullOrWhiteSpace(message.MessageText) ? message.Type : message.MessageText, null)
+        };
     }
 }

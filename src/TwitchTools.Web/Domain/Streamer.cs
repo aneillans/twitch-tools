@@ -19,9 +19,16 @@ public sealed class Streamer
     public string? YouTubeBotChannelId { get; set; }
     public string? YouTubeBotAccessToken { get; set; }
     public string? YouTubeBotRefreshToken { get; set; }
+    /// <summary>Altstream channel (username) whose public chat feed is read.</summary>
+    public string? AltstreamChannel { get; set; }
+    /// <summary>Channel bot token (as_bot_...), needed to send chat for cross-posting.</summary>
+    public string? AltstreamBotToken { get; set; }
+    /// <summary>Optional stream key; the only credential /api/activity accepts, which is the only source of follows.</summary>
+    public string? AltstreamStreamKey { get; set; }
     public bool CrossPostChatEnabled { get; set; }
     public string? CrossPostToTwitchTemplate { get; set; }
     public string? CrossPostToYouTubeTemplate { get; set; }
+    public string? CrossPostToAltstreamTemplate { get; set; }
     public string? BlueSkyIdentifier { get; set; }
     public string? BlueSkyAppPassword { get; set; }
     public bool BlueSkyPostOnStreamStart { get; set; } = true;

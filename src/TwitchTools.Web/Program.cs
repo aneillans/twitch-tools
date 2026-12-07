@@ -26,6 +26,7 @@ builder.Services.AddHttpContextAccessor();
 builder.Services.Configure<KeycloakOptions>(builder.Configuration.GetSection(KeycloakOptions.SectionName));
 builder.Services.Configure<TwitchOptions>(builder.Configuration.GetSection(TwitchOptions.SectionName));
 builder.Services.Configure<YouTubeOptions>(builder.Configuration.GetSection(YouTubeOptions.SectionName));
+builder.Services.Configure<AltstreamOptions>(builder.Configuration.GetSection(AltstreamOptions.SectionName));
 builder.Services.Configure<BlueSkyOptions>(builder.Configuration.GetSection(BlueSkyOptions.SectionName));
 builder.Services.Configure<DiscordOptions>(builder.Configuration.GetSection(DiscordOptions.SectionName));
 builder.Services.Configure<EncryptionOptions>(builder.Configuration.GetSection(EncryptionOptions.SectionName));
@@ -130,6 +131,15 @@ builder.Services.AddHttpClient<IYouTubeApiClient, YouTubeApiClient>((sp, client)
     client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
 });
 
+// Infinite timeout because the same client holds the long-lived chat SSE stream; the client
+// applies its own timeout to ordinary requests.
+builder.Services.AddHttpClient<IAltstreamApiClient, AltstreamApiClient>((sp, client) =>
+{
+    var options = sp.GetRequiredService<Microsoft.Extensions.Options.IOptions<AltstreamOptions>>().Value;
+    client.BaseAddress = new Uri(options.BaseUrl.TrimEnd('/') + "/");
+    client.Timeout = Timeout.InfiniteTimeSpan;
+});
+
 builder.Services.AddHttpClient(TelemetryController.HttpClientName);
 
 builder.Services.AddScoped<IBlueSkyService, BlueSkyService>();
@@ -144,6 +154,8 @@ builder.Services.AddScoped<IOverlayService, OverlayService>();
 builder.Services.AddSingleton<IOverlayEventBroker>(_ => new OverlayEventBroker());
 builder.Services.AddKeyedSingleton<IOverlayEventBroker>(StreamerChatFeed.BrokerKey, (_, _) => new OverlayEventBroker(StreamerChatFeed.BrokerKey));
 builder.Services.AddScoped<IChatModerationService, ChatModerationService>();
+builder.Services.AddSingleton<AltstreamSentMessageTracker>();
+builder.Services.AddScoped<IAltstreamChatProcessor, AltstreamChatProcessor>();
 
 builder.Services.AddHostedService<DiscordScheduleRefreshBackgroundService>();
 builder.Services.AddHostedService<TimedChatMessageBackgroundService>();
@@ -153,6 +165,7 @@ builder.Services.AddHostedService<TwitchEventSubBackgroundService>();
 builder.Services.AddHostedService<EventSubStreamStatusBackgroundService>();
 builder.Services.AddHostedService<YouTubeLiveBackgroundService>();
 builder.Services.AddHostedService<YouTubeTokenRefreshBackgroundService>();
+builder.Services.AddHostedService<AltstreamBackgroundService>();
 
 var app = builder.Build();
 

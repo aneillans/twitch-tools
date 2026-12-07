@@ -6,6 +6,7 @@ public sealed class ChatPageViewModel
 {
     public bool TwitchConnected { get; init; }
     public bool YouTubeConnected { get; init; }
+    public bool AltstreamConnected { get; init; }
 }
 
 public sealed class ChatModerationInput

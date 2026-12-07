@@ -24,3 +24,18 @@ public sealed record StreamerChatMessage(
 
 /// <summary>A run of message text; EmoteId is set for Twitch emotes so the page can show the image.</summary>
 public sealed record StreamerChatFragment(string Text, string? EmoteId);
+
+/// <summary>
+/// A channel event (follow, sub, raid, super chat...) for the portal chat window. Kind is "event" so
+/// the page can tell it apart from a <see cref="StreamerChatMessage"/>, which has no Kind.
+/// </summary>
+public sealed record StreamerChatEvent(
+    string Platform,
+    string EventType,
+    string DisplayName,
+    string Summary,
+    string? Message,
+    DateTimeOffset SentUtc)
+{
+    public string Kind => "event";
+}
